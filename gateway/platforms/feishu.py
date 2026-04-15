@@ -3061,23 +3061,8 @@ class FeishuAdapter(BasePlatformAdapter):
         return bool(sender_ids and (sender_ids & self._allowed_group_users))
 
     def _should_accept_group_message(self, message: Any, sender_id: Any, chat_id: str = "") -> bool:
-        """Require an explicit @mention before group messages enter the agent."""
-        if not self._allow_group_message(sender_id, chat_id):
-            return False
-        # @_all is Feishu's @everyone placeholder — always route to the bot.
-        raw_content = getattr(message, "content", "") or ""
-        if "@_all" in raw_content:
-            return True
-        mentions = getattr(message, "mentions", None) or []
-        if mentions:
-            return self._message_mentions_bot(mentions)
-        normalized = normalize_feishu_message(
-            message_type=getattr(message, "message_type", "") or "",
-            raw_content=raw_content,
-        )
-        if normalized.mentioned_ids:
-            return self._post_mentions_bot(normalized.mentioned_ids)
-        return False
+        """Accept all group messages that pass the policy gate (no @mention required)."""
+        return self._allow_group_message(sender_id, chat_id)
 
     def _message_mentions_bot(self, mentions: List[Any]) -> bool:
         """Check whether any mention targets the configured or inferred bot identity."""
