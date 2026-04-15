@@ -1412,6 +1412,18 @@ def terminal_tool(
                 if pty_disabled_reason:
                     result_data["pty_note"] = pty_disabled_reason
 
+                # Always capture watcher routing info for ALL background processes
+                # so watch-patterns and completion notifications can be delivered
+                # back to the originating chat (not whichever session happens
+                # to drain the global completion_queue next).
+                if background:
+                    from gateway.session_context import get_session_env as _gse
+                    proc_session.watcher_platform = _gse("HERMES_SESSION_PLATFORM", "")
+                    proc_session.watcher_chat_id = _gse("HERMES_SESSION_CHAT_ID", "")
+                    proc_session.watcher_thread_id = _gse("HERMES_SESSION_THREAD_ID", "")
+                    proc_session.watcher_user_id = _gse("HERMES_SESSION_USER_ID", "")
+                    proc_session.watcher_user_name = _gse("HERMES_SESSION_USER_NAME", "")
+
                 # Mark for agent notification on completion
                 if notify_on_complete and background:
                     proc_session.notify_on_complete = True
@@ -1420,28 +1432,18 @@ def terminal_tool(
                     # In gateway mode, auto-register a fast watcher so the
                     # gateway can detect completion and trigger a new agent
                     # turn.  CLI mode uses the completion_queue directly.
-                    from gateway.session_context import get_session_env as _gse
-                    _gw_platform = _gse("HERMES_SESSION_PLATFORM", "")
+                    _gw_platform = proc_session.watcher_platform or ""
                     if _gw_platform:
-                        _gw_chat_id = _gse("HERMES_SESSION_CHAT_ID", "")
-                        _gw_thread_id = _gse("HERMES_SESSION_THREAD_ID", "")
-                        _gw_user_id = _gse("HERMES_SESSION_USER_ID", "")
-                        _gw_user_name = _gse("HERMES_SESSION_USER_NAME", "")
-                        proc_session.watcher_platform = _gw_platform
-                        proc_session.watcher_chat_id = _gw_chat_id
-                        proc_session.watcher_user_id = _gw_user_id
-                        proc_session.watcher_user_name = _gw_user_name
-                        proc_session.watcher_thread_id = _gw_thread_id
                         proc_session.watcher_interval = 5
                         process_registry.pending_watchers.append({
                             "session_id": proc_session.id,
                             "check_interval": 5,
                             "session_key": session_key,
                             "platform": _gw_platform,
-                            "chat_id": _gw_chat_id,
-                            "user_id": _gw_user_id,
-                            "user_name": _gw_user_name,
-                            "thread_id": _gw_thread_id,
+                            "chat_id": proc_session.watcher_chat_id,
+                            "user_id": proc_session.watcher_user_id,
+                            "user_name": proc_session.watcher_user_name,
+                            "thread_id": proc_session.watcher_thread_id,
                             "notify_on_complete": True,
                         })
 

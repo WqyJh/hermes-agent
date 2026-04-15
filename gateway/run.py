@@ -14,6 +14,8 @@ Usage:
 """
 
 import asyncio
+import contextvars
+import functools
 import json
 import logging
 import os
@@ -3660,7 +3662,27 @@ class GatewayRunner:
                     synth_text = _format_gateway_process_notification(evt)
                     if synth_text:
                         try:
-                            await self._inject_watch_notification(synth_text, event)
+                            # Use the watch event's own routing if available;
+                            # fall back to user's DM — NEVER leak to a group chat.
+                            _wp = evt.get("watcher_platform", "")
+                            _wc = evt.get("watcher_chat_id", "")
+                            if _wp and _wc:
+                                _from_src = SessionSource(
+                                    platform=Platform(_wp),
+                                    chat_id=_wc,
+                                    thread_id=evt.get("watcher_thread_id", ""),
+                                    user_id=evt.get("watcher_user_id", ""),
+                                    user_name=evt.get("watcher_user_name", ""),
+                                )
+                                await self._inject_watch_notification(synth_text, _from_src)
+                            else:
+                                # Routing info missing — drop the notification
+                                # rather than leak to a group chat.
+                                logger.warning(
+                                    "Watch event missing routing info (session=%s); "
+                                    "dropping notification to prevent group chat leak",
+                                    evt.get("session_id", "?"),
+                                )
                         except Exception as e2:
                             logger.error("Watch notification injection error: %s", e2)
             except Exception as e:
@@ -5333,7 +5355,8 @@ class GatewayRunner:
                 )
 
             loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(None, run_sync)
+            _ctx = contextvars.copy_context()
+            result = await loop.run_in_executor(None, functools.partial(_ctx.run, run_sync))
 
             response = result.get("final_response", "") if result else ""
             if not response and result and result.get("error"):
@@ -5516,7 +5539,8 @@ class GatewayRunner:
                 )
 
             loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(None, run_sync)
+            _ctx = contextvars.copy_context()
+            result = await loop.run_in_executor(None, functools.partial(_ctx.run, run_sync))
 
             response = (result.get("final_response") or "") if result else ""
             if not response and result and result.get("error"):
@@ -8198,8 +8222,9 @@ class GatewayRunner:
             _agent_warning = _agent_warning_raw if _agent_warning_raw > 0 else None
             _warning_fired = False
             loop = asyncio.get_event_loop()
+            _ctx = contextvars.copy_context()
             _executor_task = asyncio.ensure_future(
-                loop.run_in_executor(None, run_sync)
+                loop.run_in_executor(None, functools.partial(_ctx.run, run_sync))
             )
 
             _inactivity_timeout = False
