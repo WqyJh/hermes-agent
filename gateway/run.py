@@ -3647,6 +3647,10 @@ class GatewayRunner:
             # Watch events and completions share the same queue; completions are
             # already handled by the per-process watcher task above, so we only
             # inject watch-type events here.
+            # IMPORTANT: Use routing info from the watch event itself (set by
+            # the originating session), NOT the current event's source.  This
+            # prevents cross-session notification leaks (bug: watch_match events
+            # from session A were being delivered to session B's chat).
             try:
                 from tools.process_registry import process_registry as _pr
                 _watch_events = []
@@ -3660,7 +3664,21 @@ class GatewayRunner:
                     synth_text = _format_gateway_process_notification(evt)
                     if synth_text:
                         try:
-                            await self._inject_watch_notification(synth_text, event)
+                            # Use the watch event's own routing if available;
+                            # fall back to current event for CLI / legacy.
+                            _wp = evt.get("watcher_platform", "")
+                            _wc = evt.get("watcher_chat_id", "")
+                            if _wp and _wc:
+                                await self._inject_watch_notification_with_routing(
+                                    synth_text,
+                                    platform_name=_wp,
+                                    chat_id=_wc,
+                                    thread_id=evt.get("watcher_thread_id", ""),
+                                    user_id=evt.get("watcher_user_id", ""),
+                                    user_name=evt.get("watcher_user_name", ""),
+                                )
+                            else:
+                                await self._inject_watch_notification(synth_text, event)
                         except Exception as e2:
                             logger.error("Watch notification injection error: %s", e2)
             except Exception as e:
@@ -7025,6 +7043,54 @@ class GatewayRunner:
                 internal=True,
             )
             logger.info("Watch pattern notification — injecting for %s", platform_name)
+            await adapter.handle_message(synth_event)
+        except Exception as e:
+            logger.error("Watch notification injection error: %s", e)
+
+    async def _inject_watch_notification_with_routing(
+        self,
+        synth_text: str,
+        *,
+        platform_name: str,
+        chat_id: str,
+        thread_id: str = "",
+        user_id: str = "",
+        user_name: str = "",
+    ) -> None:
+        """Inject a watch-pattern notification using explicit routing info.
+
+        Unlike _inject_watch_notification which borrows the current event's
+        source, this method uses the originating session's routing — prevents
+        cross-session notification leaks.
+        """
+        adapter = None
+        for p, a in self.adapters.items():
+            if p.value == platform_name:
+                adapter = a
+                break
+        if not adapter or not chat_id:
+            return
+        try:
+            from gateway.platforms.base import MessageEvent, MessageType
+            from gateway.session import SessionSource
+            from gateway.config import Platform
+            _source = SessionSource(
+                platform=Platform(platform_name),
+                chat_id=chat_id,
+                thread_id=thread_id or None,
+                user_id=user_id or None,
+                user_name=user_name or None,
+            )
+            synth_event = MessageEvent(
+                text=synth_text,
+                message_type=MessageType.TEXT,
+                source=_source,
+                internal=True,
+            )
+            logger.info(
+                "Watch pattern notification — routing to %s chat %s",
+                platform_name, chat_id,
+            )
             await adapter.handle_message(synth_event)
         except Exception as e:
             logger.error("Watch notification injection error: %s", e)

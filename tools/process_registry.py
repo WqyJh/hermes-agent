@@ -199,6 +199,11 @@ class ProcessRegistry:
                             f"too many matches ({session._watch_suppressed} suppressed). "
                             f"Use process(action='poll') to check output manually."
                         ),
+                        "watcher_platform": session.watcher_platform,
+                        "watcher_chat_id": session.watcher_chat_id,
+                        "watcher_thread_id": session.watcher_thread_id,
+                        "watcher_user_id": session.watcher_user_id,
+                        "watcher_user_name": session.watcher_user_name,
                     })
                 return
 
@@ -224,6 +229,14 @@ class ProcessRegistry:
             "pattern": matched_pattern,
             "output": output,
             "suppressed": suppressed,
+            # Carry originating session routing so the gateway can deliver
+            # the notification to the correct chat, not whichever session
+            # happens to drain the global queue next.
+            "watcher_platform": session.watcher_platform,
+            "watcher_chat_id": session.watcher_chat_id,
+            "watcher_thread_id": session.watcher_thread_id,
+            "watcher_user_id": session.watcher_user_id,
+            "watcher_user_name": session.watcher_user_name,
         })
 
     @staticmethod
